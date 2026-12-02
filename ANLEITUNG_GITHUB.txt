@@ -1,0 +1,71 @@
+﻿PERFORMANCE OVERVIEW – AUF GITHUB VERÖFFENTLICHEN (einmalig, ca. 10 Minuten)
+===========================================================================
+
+Ergebnis: Ein fester Download-Link für alle. Bei jeder neuen Version baut GitHub
+die .exe automatisch, und alle Nutzer bekommen im Programm einen Update-Hinweis.
+
+A) EINMALIG EINRICHTEN
+----------------------
+1. Konto erstellen:  https://github.com/signup  (gratis)
+
+2. Neues Repository:  oben rechts "+" -> "New repository"
+   - Repository name:  performance-overview
+   - Public  (wichtig: nur so kann das Programm Updates ohne Passwort finden)
+   - "Add a README file" NICHT anhaken
+   - "Create repository"
+
+3. Dateien hochladen:  auf der neuen Seite den Link "uploading an existing file" klicken.
+   - Die ZIP entpacken und den GESAMTEN INHALT des Ordners ins Browserfenster ziehen:
+       .github  (Ordner!)   performance_overview.py   icon.ico   README.md
+   - Unten "Commit changes" klicken.
+   - Kontrolle: Im Repository muss es den Ordner ".github/workflows/build.yml" geben.
+     Falls der Ordner fehlt (Windows blendet ihn manchmal aus):
+     "Add file" -> "Create new file" -> als Namen  .github/workflows/build.yml  eintippen,
+     den Inhalt der Datei build.yml hineinkopieren -> "Commit changes".
+
+4. Erste Version veröffentlichen:  rechts "Releases" -> "Create a new release"
+   - "Choose a tag" -> v1.0.0 eintippen -> "Create new tag"
+   - Release title:  Performance Overview 1.0.0
+   - Beschreibung (erste Zeile erscheint im Update-Hinweis), z. B.:  Erste Version
+   - "Publish release"
+
+5. Warten (ca. 3–5 Minuten):  Reiter "Actions" zeigt den Bau (gelb = läuft, grün = fertig).
+   Danach hängt im Release die Datei  PerformanceOverview.exe.
+
+6. Download-Link zum Teilen:
+   https://github.com/DEIN-NAME/performance-overview/releases/latest
+
+
+B) NEUE VERSION HERAUSGEBEN (jedes Update)
+-----------------------------------------
+1. Neue performance_overview.py (bekommst du von Claude) im Repository ersetzen:
+   Datei anklicken -> Stift-Symbol / "..." -> "Upload files" bzw. einfach per
+   "Add file" -> "Upload files" die neue Datei hochladen -> "Commit changes".
+2. Neues Release wie oben, aber mit höherer Nummer:  v1.0.1, v1.1.0, …
+   Erste Zeile der Beschreibung = was neu ist.
+3. Nach ein paar Minuten bekommen ALLE Nutzer automatisch den Update-Hinweis.
+
+Nummern-Regel:  v1.0.1 = kleine Korrektur,  v1.1.0 = neue Funktion,  v2.0.0 = grosser Umbau.
+
+
+C) DEIN EIGENER PC (Umstieg von der alten Version)
+-------------------------------------------------
+1. Alte Anzeige: Rechtsklick -> Beenden.
+2. PerformanceOverview.exe aus dem Release herunterladen und starten.
+3. In der Ersteinrichtung "Einrichten" klicken. Der alte Autostart "SystemMonitor"
+   und die alten Desktop-Verknüpfungen werden dabei automatisch entfernt.
+   Deine Einstellungen (Farben, Kacheln) werden übernommen.
+
+
+TIPP
+----
+Verbindest du GitHub mit Claude (claude.ai -> Einstellungen -> Connectors -> GitHub),
+kann Claude künftige Updates direkt ins Repository hochladen – dann musst du nur
+noch das Release veröffentlichen.
+
+HINWEIS
+-------
+Die .exe ist nicht digital signiert (ein Zertifikat kostet mehrere hundert Franken pro Jahr).
+Darum zeigt Windows beim ersten Start eventuell "Der Computer wurde durch Windows geschützt"
+-> "Weitere Informationen" -> "Trotzdem ausführen". Selten meldet ein Virenscanner
+fälschlich etwas – das ist bei selbst gebauten Python-Programmen bekannt.
