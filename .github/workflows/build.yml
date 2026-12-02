@@ -1,10 +1,13 @@
 name: Build Performance Overview
 
-# Läuft automatisch, wenn ein Versions-Tag (z. B. v1.0.1) hochgeladen oder ein Release veröffentlicht wird.
-# Bei einem Tag erstellt der Workflow das Release selbst (Text aus RELEASE_NOTES.md).
+# Neue Version herausgeben: Nummer in der Datei VERSION erhöhen (z. B. 1.0.1) und RELEASE_NOTES.md anpassen.
+# Sobald das auf "main" landet, baut dieser Workflow die .exe und erstellt das Release v<VERSION> selbst.
+# Alternativ: Versions-Tag (v1.0.1) hochladen oder auf GitHub ein Release veröffentlichen.
 # Manuell testen: Actions -> "Build Performance Overview" -> "Run workflow".
 on:
   push:
+    branches: [main]
+    paths: [VERSION]
     tags: ["v*"]
   release:
     types: [published]
@@ -33,8 +36,10 @@ jobs:
         run: |
           $ver = "${{ github.event.release.tag_name }}"
           if (-not $ver -and "${{ github.ref_type }}" -eq "tag") { $ver = "${{ github.ref_name }}" }
+          if (-not $ver -and "${{ github.event_name }}" -eq "push") { $ver = (Get-Content VERSION -Raw).Trim() }
           if (-not $ver) { $ver = "0.0.0-test" }
           $ver = $ver.TrimStart('v', 'V')
+          "APP_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           $src = Get-Content performance_overview.py -Raw -Encoding UTF8
           $src = $src.Replace('"__VERSION__"', '"' + $ver + '"').Replace('"__GITHUB_REPO__"', '"${{ github.repository }}"')
           Set-Content performance_overview.py $src -Encoding UTF8
@@ -43,12 +48,15 @@ jobs:
       - name: EXE bauen
         run: pyinstaller --noconfirm --onefile --windowed --uac-admin --icon icon.ico --name PerformanceOverview performance_overview.py
 
-      - name: Release erstellen (bei Tag)
+      - name: Release erstellen (VERSION-Datei oder Tag)
         if: github.event_name == 'push'
         uses: softprops/action-gh-release@v2
         with:
-          name: Performance Overview ${{ github.ref_name }}
+          tag_name: v${{ env.APP_VERSION }}
+          target_commitish: ${{ github.sha }}
+          name: Performance Overview ${{ env.APP_VERSION }}
           body_path: RELEASE_NOTES.md
+          make_latest: true
           files: dist/PerformanceOverview.exe
 
       - name: EXE ans Release anhängen (manuelles Release)
