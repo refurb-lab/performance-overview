@@ -69,11 +69,14 @@ THEMES = {
 }
 TILE_NAMES = {"cpu": "CPU", "gpu": "GPU", "ram": "Arbeitsspeicher", "fps": "FPS", "net": "Netzwerk",
               "disk": "Laufwerke"}
+BAR_STYLES = ("Standard", "Glas")
+GLASS_TINTS = {"Hell": 0x38, "Mittel": 0x78, "Dunkel": 0xB8}   # Deckkraft der Glas-Tönung (0–255)
 BAR_SIZES = {"Klein": 0.78, "Mittel": 0.89, "Normal": 1.0}
 BAR_NAMES = {"cpu": "CPU", "gpu": "GPU", "ram": "RAM", "fps": "FPS", "net": "Netzwerk"}
 DEFAULTS = {"theme": "Dunkel", "label_color": "#fb923c", "usage_color": "#7dd3fc",
             "top": ["cpu", "gpu", "ram"], "bottom": ["fps", "net", "disk"], "hidden": [],
-            "sys_panel": "right", "bar_cols": ["cpu", "gpu", "ram", "fps", "net"], "bar_hidden": [], "bar_size": "Normal"}
+            "sys_panel": "right", "bar_cols": ["cpu", "gpu", "ram", "fps", "net"], "bar_hidden": [], "bar_size": "Normal",
+            "bar_style": "Standard", "bar_tint": "Mittel"}
 
 
 def apply_theme(cfg):
@@ -97,6 +100,38 @@ class NullCard:
     """Platzhalter für ausgeblendete Kacheln (alle Aufrufe tun nichts)."""
     def __getattr__(self, _name):
         return lambda *a, **k: None
+
+
+def apply_glass(win, tint="#12151c", alpha=0x78):
+    """Windows-Milchglas (Acrylic) hinter einem Fenster + runde Ecken (Win11). True bei Erfolg."""
+    if not IS_WIN:
+        return False
+    try:
+        win.update_idletasks()
+        u32 = ctypes.windll.user32
+        hwnd = u32.GetParent(win.winfo_id()) or win.winfo_id()
+
+        class ACCENT(ctypes.Structure):
+            _fields_ = [("AccentState", ctypes.c_int), ("AccentFlags", ctypes.c_int),
+                        ("GradientColor", ctypes.c_uint), ("AnimationId", ctypes.c_int)]
+
+        class WCAD(ctypes.Structure):
+            _fields_ = [("Attribute", ctypes.c_int), ("Data", ctypes.c_void_p), ("SizeOfData", ctypes.c_size_t)]
+
+        r, g, b = (int(tint[i:i + 2], 16) for i in (1, 3, 5))
+        color = (alpha << 24) | (b << 16) | (g << 8) | r          # AABBGGRR
+        ok = False
+        for state in (4, 3):                                        # 4 = Acrylic, 3 = einfacher Blur
+            acc = ACCENT(state, 2, color, 0)
+            data = WCAD(19, ctypes.cast(ctypes.pointer(acc), ctypes.c_void_p), ctypes.sizeof(acc))
+            if u32.SetWindowCompositionAttribute(hwnd, ctypes.byref(data)):
+                ok = True
+                break
+        pref = ctypes.c_int(2)                                      # DWMWCP_ROUND
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(pref), 4)
+        return ok
+    except Exception:
+        return False
 
 
 def is_dark(c):
@@ -920,6 +955,13 @@ class TaskbarWidget:
         self.app = app
         self.cfg = load_cfg()
         self.k = BAR_SIZES.get(self.cfg.get("bar_size", "Normal"), 1.0)
+        self.glass = IS_WIN and self.cfg.get("bar_style", "Standard") == "Glas"
+        if self.glass:  # helle Schrift auf Milchglas, unabhängig vom Farbschema
+            self.c_text, self.c_muted, self.c_track = "#f3f5f9", "#c4cbd7", "#5a6070"
+            self.c_border, self.c_sep, self.c_bg = "#7a8292", "#4c5260", "#1a1d24"
+        else:
+            self.c_text, self.c_muted, self.c_track = TEXT, MUTED, TRACK
+            self.c_border, self.c_sep, self.c_bg = CARD_BORDER, CARD_BORDER, CARD
         s = self.s
         self.top = tk.Toplevel(app.root)
         self.top.overrideredirect(True)
@@ -942,7 +984,10 @@ class TaskbarWidget:
         self.cv = tk.Canvas(self.top, width=self.W, height=self.H, bg=self.KEY, highlightthickness=0,
                             cursor="hand2")
         self.cv.pack()
-        round_rect(self.cv, 1, 1, self.W - 1, self.H - 1, s(10), fill=CARD, outline=CARD_BORDER)
+        self.pill = round_rect(self.cv, 1, 1, self.W - 1, self.H - 1, s(8 if self.glass else 10),
+                               fill="" if self.glass else CARD, outline=self.c_border)
+        if self.glass:  # feine Lichtkante oben = Glas-Effekt
+            self.cv.create_line(s(10), 2, self.W - s(10), 2, fill="#a3abba")
 
         self.items = {}
         self.ram_range = (-1, -1)
@@ -952,26 +997,27 @@ class TaskbarWidget:
         for i, (k, lab, w) in enumerate(cols):
             x0, x1 = x + s(10), x + s(w) - s(10)
             if i:
-                self.cv.create_line(x, s(8), x, self.H - s(8), fill=CARD_BORDER)
+                self.cv.create_line(x, s(8), x, self.H - s(8), fill=self.c_sep)
             lab_id = self.cv.create_text(x0, y1, text=lab, anchor="w", fill=LABEL, font=(FONT, -s(11), "bold"))
             if k == "net":
                 down = self.cv.create_text(x1, y1, text="↓ –", anchor="e", fill=ICE, font=(FONT, -s(11), "bold"))
-                up = self.cv.create_text(x1, y2, text="↑ –", anchor="e", fill=blend(ICE, CARD, 0.7),
+                up = self.cv.create_text(x1, y2, text="↑ –", anchor="e", fill=blend(ICE, self.c_bg, 0.7),
                                          font=(FONT, -s(11)))
                 self.items[k] = (down, up)
             else:
                 pct = self.cv.create_text(x1, y1, text="–", anchor="e", fill=ICE, font=(FONT, -s(12), "bold"))
                 bx1 = x0 + (x1 - x0) * (0.40 if k == "cpu" else 0.45)
                 bh = s(4)
-                self.cv.create_rectangle(x0, y2 - bh / 2, bx1, y2 + bh / 2, fill=TRACK, outline="")
+                self.cv.create_rectangle(x0, y2 - bh / 2, bx1, y2 + bh / 2, fill=self.c_track, outline="")
                 bar = self.cv.create_rectangle(x0, y2 - bh / 2, x0, y2 + bh / 2, fill=ICE, outline="")
-                sub = self.cv.create_text(x1, y2, text="", anchor="e", fill=MUTED, font=(FONT, -s(11)))
+                sub = self.cv.create_text(x1, y2, text="", anchor="e", fill=self.c_muted, font=(FONT, -s(11)))
                 self.items[k] = (pct, bar, sub, x0, bx1)
                 if k == "cpu":  # Takt direkt neben "CPU"
                     self.cv.update_idletasks()
                     bb = self.cv.bbox(lab_id)
                     gx = (bb[2] if bb else x0 + s(26)) + s(5)
-                    self.ghz = self.cv.create_text(gx, y1, text="", anchor="w", fill=MUTED, font=(FONT, -s(10)))
+                    self.ghz = self.cv.create_text(gx, y1, text="", anchor="w", fill=self.c_muted,
+                                                   font=(FONT, -s(10)))
             if k == "ram":
                 self.ram_range = (x, x + s(w))
             x += s(w)
@@ -999,6 +1045,10 @@ class TaskbarWidget:
         self.menu.add_command(label="Beenden", command=app.quit)
 
         self.place()
+        if self.glass:
+            tint = "#f0f2f6" if self.cfg.get("bar_tint") == "Hell" else "#12151c"
+            if not apply_glass(self.top, tint, GLASS_TINTS.get(self.cfg.get("bar_tint", "Mittel"), 0x78)):
+                self.cv.itemconfigure(self.pill, fill=self.c_bg)  # Glas nicht verfügbar -> dunkle Fläche
         self.top.after(500, self.keep_on_top)
 
     def s(self, v):
@@ -1102,7 +1152,7 @@ class TaskbarWidget:
             p = max(0.0, min(100.0, pct or 0.0))
             c = self.cv.coords(bar)
             self.cv.coords(bar, x0, c[1], x0 + (bx1 - x0) * p / 100, c[3])
-            self.cv.itemconfigure(t_sub, text=sub_txt, fill=sub_col or MUTED)
+            self.cv.itemconfigure(t_sub, text=sub_txt, fill=sub_col if sub_col not in (None, MUTED) else self.c_muted)
 
 
 
@@ -1717,6 +1767,18 @@ class SettingsWindow:
         self.bar_size = tk.StringVar(value=c.get("bar_size", "Normal"))
         for name in BAR_SIZES:
             self.pill(row, name, self.bar_size, name)
+        self.small(right, "Stil")
+        row = tk.Frame(right, bg=BG)
+        row.pack(anchor="w", pady=(s(2), s(10)))
+        self.bar_style = tk.StringVar(value=c.get("bar_style", "Standard"))
+        for name in BAR_STYLES:
+            self.pill(row, name, self.bar_style, name)
+        self.small(right, "Glas-Tönung")
+        row = tk.Frame(right, bg=BG)
+        row.pack(anchor="w", pady=(s(2), s(10)))
+        self.bar_tint = tk.StringVar(value=c.get("bar_tint", "Mittel"))
+        for name in GLASS_TINTS:
+            self.pill(row, name, self.bar_tint, name)
         self.small(right, "Haken = anzeigen, Pfeile = Reihenfolge")
         self.bar_box = tk.Frame(right, bg=BG)
         self.bar_box.pack(anchor="w", fill="x")
@@ -1820,6 +1882,8 @@ class SettingsWindow:
             v.set(True)
         self.side.set(DEFAULTS["sys_panel"])
         self.bar_size.set("Normal")
+        self.bar_style.set("Standard")
+        self.bar_tint.set("Mittel")
         self.render_lists()
 
     def save(self):
@@ -1828,7 +1892,8 @@ class SettingsWindow:
                   "usage_color": self.colors["usage_color"], "top": self.top, "bottom": self.bottom,
                   "hidden": [k for k, v in self.show.items() if not v.get()], "sys_panel": self.side.get(),
                   "bar_cols": self.bar_cols, "bar_hidden": [k for k, v in self.bar_show.items() if not v.get()],
-                  "bar_size": self.bar_size.get()})
+                  "bar_size": self.bar_size.get(), "bar_style": self.bar_style.get(),
+                  "bar_tint": self.bar_tint.get()})
         save_cfg(c)
         self.app.restart()
 

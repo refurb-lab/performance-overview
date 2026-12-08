@@ -1,7 +1,5 @@
-Erste Version: Live-Anzeige von CPU, GPU, RAM, FPS und Netzwerk in der Taskleiste, mit automatischen Updates.
+Neu: Glas-Design für die Taskleisten-Anzeige (Milchglas-Effekt, einstellbar).
 
-- Taskleisten-Anzeige (Spalten und Grösse einstellbar)
-- Grosse Ansicht mit Systemübersicht (Hardware, alle Monitore)
-- RAM-Ansicht mit Programmliste
-- Farbschemata und eigene Farben
-- Ersteinrichtung: Autostart, Verknüpfung, LibreHardwareMonitor
+- Einstellungen → Taskleiste → Stil „Glas“ mit Tönung Hell, Mittel oder Dunkel
+- Echter Windows-Milchglas-Effekt (Acrylic) mit runden Ecken und feiner Lichtkante
+- Helle Schrift auf Glas, unabhängig vom Farbschema
