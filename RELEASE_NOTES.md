@@ -1,4 +1,5 @@
-Korrektur: Neustart nach Update oder „Speichern & neu starten“ funktioniert wieder.
+Glas-Design verfeinert: neue Tönung „Klar“ – die Anzeige verschmilzt mit der Taskleiste.
 
-- Behebt die Meldungen „Security validation failure … onefile parent process“ und „Failed to remove temporary directory“
-- Enthält das Glas-Design aus Version 1.1.0
+- Weisse Lichtkante und Rahmen entfernt
+- „Klar“ (neuer Standard für Glas): kein eigener Hintergrund, Werte stehen direkt auf der Taskleiste
+- Hell, Mittel und Dunkel deutlich transparenter

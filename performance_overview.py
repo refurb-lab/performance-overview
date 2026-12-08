@@ -70,13 +70,13 @@ THEMES = {
 TILE_NAMES = {"cpu": "CPU", "gpu": "GPU", "ram": "Arbeitsspeicher", "fps": "FPS", "net": "Netzwerk",
               "disk": "Laufwerke"}
 BAR_STYLES = ("Standard", "Glas")
-GLASS_TINTS = {"Hell": 0x38, "Mittel": 0x78, "Dunkel": 0xB8}   # Deckkraft der Glas-Tönung (0–255)
+GLASS_TINTS = {"Klar": None, "Hell": 0x22, "Mittel": 0x50, "Dunkel": 0x90}   # None = ganz durchsichtig
 BAR_SIZES = {"Klein": 0.78, "Mittel": 0.89, "Normal": 1.0}
 BAR_NAMES = {"cpu": "CPU", "gpu": "GPU", "ram": "RAM", "fps": "FPS", "net": "Netzwerk"}
 DEFAULTS = {"theme": "Dunkel", "label_color": "#fb923c", "usage_color": "#7dd3fc",
             "top": ["cpu", "gpu", "ram"], "bottom": ["fps", "net", "disk"], "hidden": [],
             "sys_panel": "right", "bar_cols": ["cpu", "gpu", "ram", "fps", "net"], "bar_hidden": [], "bar_size": "Normal",
-            "bar_style": "Standard", "bar_tint": "Mittel"}
+            "bar_style": "Standard", "bar_tint": "Klar"}
 
 
 def apply_theme(cfg):
@@ -957,8 +957,8 @@ class TaskbarWidget:
         self.k = BAR_SIZES.get(self.cfg.get("bar_size", "Normal"), 1.0)
         self.glass = IS_WIN and self.cfg.get("bar_style", "Standard") == "Glas"
         if self.glass:  # helle Schrift auf Milchglas, unabhängig vom Farbschema
-            self.c_text, self.c_muted, self.c_track = "#f3f5f9", "#c4cbd7", "#5a6070"
-            self.c_border, self.c_sep, self.c_bg = "#7a8292", "#4c5260", "#1a1d24"
+            self.c_text, self.c_muted, self.c_track = "#f3f5f9", "#c4cbd7", "#4d5361"
+            self.c_border, self.c_sep, self.c_bg = "", "#454b58", "#1a1d24"
         else:
             self.c_text, self.c_muted, self.c_track = TEXT, MUTED, TRACK
             self.c_border, self.c_sep, self.c_bg = CARD_BORDER, CARD_BORDER, CARD
@@ -986,8 +986,6 @@ class TaskbarWidget:
         self.cv.pack()
         self.pill = round_rect(self.cv, 1, 1, self.W - 1, self.H - 1, s(8 if self.glass else 10),
                                fill="" if self.glass else CARD, outline=self.c_border)
-        if self.glass:  # feine Lichtkante oben = Glas-Effekt
-            self.cv.create_line(s(10), 2, self.W - s(10), 2, fill="#a3abba")
 
         self.items = {}
         self.ram_range = (-1, -1)
@@ -1046,8 +1044,10 @@ class TaskbarWidget:
 
         self.place()
         if self.glass:
-            tint = "#f0f2f6" if self.cfg.get("bar_tint") == "Hell" else "#12151c"
-            if not apply_glass(self.top, tint, GLASS_TINTS.get(self.cfg.get("bar_tint", "Mittel"), 0x78)):
+            alpha = GLASS_TINTS.get(self.cfg.get("bar_tint", "Klar"))
+            # "Klar": kein eigener Hintergrund, Werte stehen direkt auf der Taskleiste.
+            # Sonst: Milchglas mit leichter dunkler Tönung.
+            if alpha is not None and not apply_glass(self.top, "#12151c", alpha):
                 self.cv.itemconfigure(self.pill, fill=self.c_bg)  # Glas nicht verfügbar -> dunkle Fläche
         self.top.after(500, self.keep_on_top)
 
@@ -1776,7 +1776,7 @@ class SettingsWindow:
         self.small(right, "Glas-Tönung")
         row = tk.Frame(right, bg=BG)
         row.pack(anchor="w", pady=(s(2), s(10)))
-        self.bar_tint = tk.StringVar(value=c.get("bar_tint", "Mittel"))
+        self.bar_tint = tk.StringVar(value=c.get("bar_tint", "Klar"))
         for name in GLASS_TINTS:
             self.pill(row, name, self.bar_tint, name)
         self.small(right, "Haken = anzeigen, Pfeile = Reihenfolge")
@@ -1883,7 +1883,7 @@ class SettingsWindow:
         self.side.set(DEFAULTS["sys_panel"])
         self.bar_size.set("Normal")
         self.bar_style.set("Standard")
-        self.bar_tint.set("Mittel")
+        self.bar_tint.set("Klar")
         self.render_lists()
 
     def save(self):
