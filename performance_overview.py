@@ -1026,7 +1026,7 @@ class TaskbarWidget:
         x = 0
         for i, (k, lab, w) in enumerate(cols):
             x0, x1 = x + s(10), x + s(w) - s(10)
-            if i:
+            if i and not self.glass:
                 self.cv.create_line(x, s(8), x, self.H - s(8), fill=self.c_sep)
             lab_id = self.cv.create_text(x0, y1, text=lab, anchor="w", fill=LABEL, font=(FONT, -s(11), "bold"))
             if k == "net":
@@ -1118,12 +1118,9 @@ class TaskbarWidget:
             if not force and pos == self._grab_pos:
                 return
             try:
-                # Anzeige kurz unsichtbar machen und die Taskleiste dahinter fotografieren
-                self.top.attributes("-alpha", 0.0)
-                self.top.update()
-                time.sleep(0.07)
-                x, y, w, h = pos
-                img = ImageGrab.grab(bbox=(x, y, x + w, y + h)).convert("RGB")
+                img = self._grab_behind(pos)
+                if img is None:
+                    raise RuntimeError("kein Abbild")
                 if alpha:
                     img = Image.blend(img, Image.new("RGB", img.size, (11, 13, 18)), alpha / 255)
                 self._bgimg = ImageTk.PhotoImage(img)
@@ -1133,11 +1130,6 @@ class TaskbarWidget:
                 return
             except Exception:
                 pass
-            finally:
-                try:
-                    self.top.attributes("-alpha", 1.0)
-                except Exception:
-                    pass
         # Ausweichweg: eine gemessene Farbe
         try:
             tb, _ = taskbar_geometry()
@@ -1150,6 +1142,51 @@ class TaskbarWidget:
         if col != self.glass_bg:
             self.glass_bg = col
             self.cv.itemconfigure(self.pill, fill=col)
+
+    def _grab_behind(self, pos):
+        """Bildschirmfoto der Taskleiste hinter der Anzeige – ohne die Anzeige selbst.
+        1. Weg: Anzeige per SetWindowDisplayAffinity aus Bildschirmfotos ausnehmen (kein Blinken).
+        2. Weg: Anzeige kurz ausblenden. Ergebnis wird mit der Taskleiste daneben verglichen."""
+        x, y, w, h = pos
+        u32 = ctypes.windll.user32
+        hwnd = u32.GetParent(self.top.winfo_id()) or self.top.winfo_id()
+        ref = screen_color([(x - 4, y + 3), (x - 4, y + h / 2), (x - 4, y + h - 3), (x + w / 2, y - 2)])
+
+        def plausible(img):
+            if ref is None:
+                return True
+            r0, g0, b0 = (int(ref[i:i + 2], 16) for i in (1, 3, 5))
+            px = [img.getpixel((cx, cy)) for cx in (0, 1, 2) for cy in range(0, h, max(1, h // 6))]
+            r = sum(p[0] for p in px) / len(px)
+            g = sum(p[1] for p in px) / len(px)
+            b = sum(p[2] for p in px) / len(px)
+            return abs(r - r0) + abs(g - g0) + abs(b - b0) < 40
+
+        img = None
+        try:
+            if u32.SetWindowDisplayAffinity(hwnd, 0x11):        # WDA_EXCLUDEFROMCAPTURE
+                try:
+                    self.top.update()
+                    time.sleep(0.15)
+                    img = ImageGrab.grab(bbox=(x, y, x + w, y + h)).convert("RGB")
+                finally:
+                    u32.SetWindowDisplayAffinity(hwnd, 0)       # WDA_NONE
+        except Exception:
+            img = None
+        if img is not None and plausible(img):
+            return img
+        try:                                                    # Ausweichweg: kurz ausblenden
+            self.top.withdraw()
+            self.top.update()
+            time.sleep(0.25)
+            img = ImageGrab.grab(bbox=(x, y, x + w, y + h)).convert("RGB")
+        except Exception:
+            img = None
+        finally:
+            self.top.deiconify()
+            self.top.attributes("-topmost", True)
+            self.top.lift()
+        return img if img is not None and plausible(img) else None
 
     def reset_pos(self):
         self.cfg.pop("gap", None)

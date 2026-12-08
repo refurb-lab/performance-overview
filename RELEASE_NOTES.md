@@ -1,5 +1,5 @@
-Glas-Design: Die Anzeige verschmilzt jetzt nahtlos mit der Taskleiste.
+Glas-Design: Kein sichtbarer Kasten mehr – nur noch die Werte auf der Taskleiste.
 
-- Hintergrund = Abbild der Taskleiste genau an dieser Stelle (gleiche Farbe und gleicher Verlauf)
-- Wird beim Start, nach dem Verschieben und alle 10 Minuten aufgefrischt
-- Weiterhin überall klickbar; Tönung Hell/Mittel/Dunkel dunkelt leicht ab
+- Abbild der Taskleiste wird jetzt ohne die Anzeige selbst aufgenommen (kein Blinken mehr)
+- Selbstprüfung: passt das Abbild nicht zur Taskleiste daneben, wird neu aufgenommen
+- Trennstriche im Glas-Stil entfernt
