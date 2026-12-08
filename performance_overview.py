@@ -102,6 +102,29 @@ class NullCard:
         return lambda *a, **k: None
 
 
+def screen_color(points):
+    """Mittlere Bildschirmfarbe an einigen Punkten (z. B. Taskleiste neben der Anzeige)."""
+    if not IS_WIN:
+        return None
+    try:
+        u32, gdi = ctypes.windll.user32, ctypes.windll.gdi32
+        gdi.GetPixel.restype = ctypes.c_uint32
+        hdc = u32.GetDC(0)
+        cols = []
+        for x, y in points:
+            c = gdi.GetPixel(hdc, int(x), int(y))
+            if c != 0xFFFFFFFF:
+                cols.append((c & 255, (c >> 8) & 255, (c >> 16) & 255))
+        u32.ReleaseDC(0, hdc)
+        if not cols:
+            return None
+        cols.sort(key=sum)
+        r, g, b = cols[len(cols) // 2]  # Median: einzelne Symbole/Ausreisser ignorieren
+        return "#%02x%02x%02x" % (r, g, b)
+    except Exception:
+        return None
+
+
 def apply_glass(win, tint="#12151c", alpha=0x78):
     """Windows-Milchglas (Acrylic) hinter einem Fenster + runde Ecken (Win11). True bei Erfolg."""
     if not IS_WIN:
@@ -985,7 +1008,8 @@ class TaskbarWidget:
                             cursor="hand2")
         self.cv.pack()
         self.pill = round_rect(self.cv, 1, 1, self.W - 1, self.H - 1, s(8 if self.glass else 10),
-                               fill="" if self.glass else CARD, outline=self.c_border)
+                               fill=self.c_bg if self.glass else CARD, outline=self.c_border)
+        self.glass_bg = None
 
         self.items = {}
         self.ram_range = (-1, -1)
@@ -1043,12 +1067,7 @@ class TaskbarWidget:
         self.menu.add_command(label="Beenden", command=app.quit)
 
         self.place()
-        if self.glass:
-            alpha = GLASS_TINTS.get(self.cfg.get("bar_tint", "Klar"))
-            # "Klar": kein eigener Hintergrund, Werte stehen direkt auf der Taskleiste.
-            # Sonst: Milchglas mit leichter dunkler Tönung.
-            if alpha is not None and not apply_glass(self.top, "#12151c", alpha):
-                self.cv.itemconfigure(self.pill, fill=self.c_bg)  # Glas nicht verfügbar -> dunkle Fläche
+        self.update_glass_bg()
         self.top.after(500, self.keep_on_top)
 
     def s(self, v):
@@ -1072,6 +1091,29 @@ class TaskbarWidget:
     def toggle_overlay(self):
         self.cfg["overlay"] = bool(self.overlay_var.get())
         save_cfg(self.cfg)
+
+    def update_glass_bg(self):
+        """Glas-Stil: Fläche in der Farbe der Taskleiste (gemessen direkt neben der Anzeige),
+        je nach Tönung leicht abgedunkelt. Bleibt so überall klickbar und die Schrift ist scharf."""
+        if not self.glass:
+            return
+        if self.overlay:
+            col = self.c_bg  # im Spiel-Overlay: dunkle Fläche
+        else:
+            try:
+                x0, y0 = self.top.winfo_x(), self.top.winfo_y()
+                tb, _ = taskbar_geometry()
+                ty = (tb[1] + 2) if tb else y0 - 2
+                pts = [(x0 + self.W * f, ty) for f in (0.1, 0.3, 0.5, 0.7, 0.9)]
+                pts += [(x0 - 6, ty), (x0 + self.W + 6, ty)]
+            except Exception:
+                pts = []
+            base = screen_color(pts) or self.c_bg
+            alpha = GLASS_TINTS.get(self.cfg.get("bar_tint", "Klar")) or 0
+            col = blend("#0b0d12", base, alpha / 255) if alpha else base
+        if col != self.glass_bg:
+            self.glass_bg = col
+            self.cv.itemconfigure(self.pill, fill=col)
 
     def reset_pos(self):
         self.cfg.pop("gap", None)
@@ -1115,11 +1157,13 @@ class TaskbarWidget:
                     if not self.overlay:
                         self.overlay = True
                         self.top.geometry(f"+{s(16)}+{s(16)}")
+                        self.update_glass_bg()
                 else:
                     show = False
             elif self.overlay:
                 self.overlay = False
                 self.place()
+                self.update_glass_bg()
             if not show:
                 if self.top.state() != "withdrawn":
                     self.top.withdraw()
@@ -1131,6 +1175,7 @@ class TaskbarWidget:
             self._n = getattr(self, "_n", 0) + 1
             if self._n % 10 == 0 and not self.drag and not self.overlay:  # alle 5 s Position prüfen
                 self.place()
+                self.update_glass_bg()
         except tk.TclError:
             return
         self.top.after(500, self.keep_on_top)

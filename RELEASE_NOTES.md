@@ -1,5 +1,5 @@
-Glas-Design verfeinert: neue Tönung „Klar“ – die Anzeige verschmilzt mit der Taskleiste.
+Glas-Design: Rechtsklick und Ziehen funktionieren wieder überall.
 
-- Weisse Lichtkante und Rahmen entfernt
-- „Klar“ (neuer Standard für Glas): kein eigener Hintergrund, Werte stehen direkt auf der Taskleiste
-- Hell, Mittel und Dunkel deutlich transparenter
+- Die Anzeige übernimmt automatisch die Farbe deiner Taskleiste (wird alle 5 s neu gemessen)
+- Dadurch überall klickbar und schärfere Schrift
+- Tönung Hell/Mittel/Dunkel dunkelt die Taskleistenfarbe leicht ab
