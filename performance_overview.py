@@ -775,6 +775,10 @@ class Collector(threading.Thread):
 # ───────────────────────── Oberfläche ─────────────────────────
 try:
     from PIL import Image, ImageDraw, ImageFilter, ImageTk
+    try:
+        from PIL import ImageGrab   # Bildschirmfoto für den Glas-Stil (nur Windows/macOS)
+    except Exception:
+        ImageGrab = None
     HAS_PIL = True
 except ImportError:
     HAS_PIL = False
@@ -1010,6 +1014,10 @@ class TaskbarWidget:
         self.pill = round_rect(self.cv, 1, 1, self.W - 1, self.H - 1, s(8 if self.glass else 10),
                                fill=self.c_bg if self.glass else CARD, outline=self.c_border)
         self.glass_bg = None
+        self.bg_item = self.cv.create_image(0, 0, anchor="nw") if self.glass else None
+        if self.bg_item:
+            self.cv.tag_lower(self.bg_item)
+        self._bgimg, self._grab_pos = None, None
 
         self.items = {}
         self.ram_range = (-1, -1)
@@ -1067,7 +1075,8 @@ class TaskbarWidget:
         self.menu.add_command(label="Beenden", command=app.quit)
 
         self.place()
-        self.update_glass_bg()
+        if self.glass:
+            self.top.after(800, lambda: self.update_glass_bg(force=True))
         self.top.after(500, self.keep_on_top)
 
     def s(self, v):
@@ -1092,25 +1101,52 @@ class TaskbarWidget:
         self.cfg["overlay"] = bool(self.overlay_var.get())
         save_cfg(self.cfg)
 
-    def update_glass_bg(self):
-        """Glas-Stil: Fläche in der Farbe der Taskleiste (gemessen direkt neben der Anzeige),
-        je nach Tönung leicht abgedunkelt. Bleibt so überall klickbar und die Schrift ist scharf."""
+    def update_glass_bg(self, force=False):
+        """Glas-Stil: Hintergrund = Bildschirmfoto der Taskleiste genau an dieser Stelle
+        (gleiche Farbe, gleicher Verlauf). Bleibt überall klickbar, Schrift bleibt scharf.
+        Ohne Pillow/ImageGrab: einfarbig in der gemessenen Taskleistenfarbe."""
         if not self.glass:
             return
-        if self.overlay:
-            col = self.c_bg  # im Spiel-Overlay: dunkle Fläche
-        else:
+        alpha = GLASS_TINTS.get(self.cfg.get("bar_tint", "Klar")) or 0
+        if self.overlay:  # im Spiel-Overlay: dunkle Fläche
+            self.cv.itemconfigure(self.bg_item, state="hidden")
+            self.cv.itemconfigure(self.pill, fill=self.c_bg)
+            self._grab_pos = None
+            return
+        pos = (self.top.winfo_x(), self.top.winfo_y(), self.W, self.H)
+        if HAS_PIL and ImageGrab is not None and IS_WIN:
+            if not force and pos == self._grab_pos:
+                return
             try:
-                x0, y0 = self.top.winfo_x(), self.top.winfo_y()
-                tb, _ = taskbar_geometry()
-                ty = (tb[1] + 2) if tb else y0 - 2
-                pts = [(x0 + self.W * f, ty) for f in (0.1, 0.3, 0.5, 0.7, 0.9)]
-                pts += [(x0 - 6, ty), (x0 + self.W + 6, ty)]
+                # Anzeige kurz unsichtbar machen und die Taskleiste dahinter fotografieren
+                self.top.attributes("-alpha", 0.0)
+                self.top.update()
+                time.sleep(0.07)
+                x, y, w, h = pos
+                img = ImageGrab.grab(bbox=(x, y, x + w, y + h)).convert("RGB")
+                if alpha:
+                    img = Image.blend(img, Image.new("RGB", img.size, (11, 13, 18)), alpha / 255)
+                self._bgimg = ImageTk.PhotoImage(img)
+                self.cv.itemconfigure(self.bg_item, image=self._bgimg, state="normal")
+                self.cv.itemconfigure(self.pill, fill="")
+                self._grab_pos = pos
+                return
             except Exception:
-                pts = []
-            base = screen_color(pts) or self.c_bg
-            alpha = GLASS_TINTS.get(self.cfg.get("bar_tint", "Klar")) or 0
-            col = blend("#0b0d12", base, alpha / 255) if alpha else base
+                pass
+            finally:
+                try:
+                    self.top.attributes("-alpha", 1.0)
+                except Exception:
+                    pass
+        # Ausweichweg: eine gemessene Farbe
+        try:
+            tb, _ = taskbar_geometry()
+            ty = (tb[1] + 2) if tb else pos[1] - 2
+            pts = [(pos[0] + self.W * f, ty) for f in (0.1, 0.3, 0.5, 0.7, 0.9)]
+        except Exception:
+            pts = []
+        base = screen_color(pts) or self.c_bg
+        col = blend("#0b0d12", base, alpha / 255) if alpha else base
         if col != self.glass_bg:
             self.glass_bg = col
             self.cv.itemconfigure(self.pill, fill=col)
@@ -1136,6 +1172,8 @@ class TaskbarWidget:
         if self.drag and self.drag[2]:
             self.cfg["gap"] = int(self.n_left - self.top.winfo_x() - self.W)
             save_cfg(self.cfg)
+            if self.glass:
+                self.top.after(200, lambda: self.update_glass_bg(force=True))
         elif self.ram_range[0] <= e.x < self.ram_range[1]:
             self.app.open_ram()  # Klick auf RAM -> Programme anzeigen
         else:
@@ -1163,7 +1201,7 @@ class TaskbarWidget:
             elif self.overlay:
                 self.overlay = False
                 self.place()
-                self.update_glass_bg()
+                self.top.after(300, lambda: self.update_glass_bg(force=True))
             if not show:
                 if self.top.state() != "withdrawn":
                     self.top.withdraw()
@@ -1175,7 +1213,7 @@ class TaskbarWidget:
             self._n = getattr(self, "_n", 0) + 1
             if self._n % 10 == 0 and not self.drag and not self.overlay:  # alle 5 s Position prüfen
                 self.place()
-                self.update_glass_bg()
+                self.update_glass_bg(force=self._n % 1200 == 0)  # Hintergrund alle 10 min auffrischen
         except tk.TclError:
             return
         self.top.after(500, self.keep_on_top)
