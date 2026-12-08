@@ -973,6 +973,101 @@ def save_cfg(cfg):
         pass
 
 
+def _rgba(c, a=255):
+    return (int(c[1:3], 16), int(c[3:5], 16), int(c[5:7], 16), a)
+
+
+_FONTS = {}
+
+
+def pil_font(size, bold=False):
+    """Segoe UI für das Zeichnen mit Pillow (Ausweich: Arial, dann Standardschrift)."""
+    key = (size, bold)
+    if key not in _FONTS:
+        from PIL import ImageFont
+        names = ("segoeuib.ttf", "arialbd.ttf") if bold else ("segoeui.ttf", "arial.ttf")
+        f = None
+        for n in names:
+            try:
+                f = ImageFont.truetype(n, size)
+                break
+            except Exception:
+                continue
+        _FONTS[key] = f or ImageFont.load_default()
+    return _FONTS[key]
+
+
+class LayeredWindow:
+    """Echt transparentes Fenster: Inhalt als Bild mit Alpha pro Pixel (UpdateLayeredWindow).
+    Hintergrund mit Deckkraft 1/255 = unsichtbar, aber klickbar."""
+
+    def __init__(self, win):
+        u32 = ctypes.windll.user32
+        u32.GetParent.restype = ctypes.c_void_p
+        u32.GetParent.argtypes = [ctypes.c_void_p]
+        self.hwnd = u32.GetParent(win.winfo_id()) or win.winfo_id()
+        u32.GetWindowLongW.restype = ctypes.c_long
+        u32.GetWindowLongW.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        u32.SetWindowLongW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_long]
+        ex = u32.GetWindowLongW(self.hwnd, -20)                    # GWL_EXSTYLE
+        u32.SetWindowLongW(self.hwnd, -20, ex | 0x80000)           # WS_EX_LAYERED
+
+    def show(self, img):
+        from PIL import ImageChops
+        w, h = img.size
+        r, g, b, a = img.split()
+        data = Image.merge("RGBA", (ImageChops.multiply(b, a), ImageChops.multiply(g, a),
+                                    ImageChops.multiply(r, a), a)).tobytes()   # BGRA, vormultipliziert
+        u32, gdi = ctypes.windll.user32, ctypes.windll.gdi32
+        vp = ctypes.c_void_p
+        u32.GetDC.restype = vp
+        u32.GetDC.argtypes = [vp]
+        u32.ReleaseDC.argtypes = [vp, vp]
+        gdi.CreateCompatibleDC.restype = vp
+        gdi.CreateCompatibleDC.argtypes = [vp]
+        gdi.CreateDIBSection.restype = vp
+        gdi.CreateDIBSection.argtypes = [vp, vp, ctypes.c_uint, ctypes.POINTER(vp), vp, ctypes.c_uint32]
+        gdi.SelectObject.restype = vp
+        gdi.SelectObject.argtypes = [vp, vp]
+        gdi.DeleteObject.argtypes = [vp]
+        gdi.DeleteDC.argtypes = [vp]
+        u32.UpdateLayeredWindow.argtypes = [vp, vp, vp, vp, vp, vp, ctypes.c_uint32, vp, ctypes.c_uint32]
+
+        class BIH(ctypes.Structure):
+            _fields_ = [("biSize", ctypes.c_uint32), ("biWidth", ctypes.c_int32), ("biHeight", ctypes.c_int32),
+                        ("biPlanes", ctypes.c_uint16), ("biBitCount", ctypes.c_uint16),
+                        ("biCompression", ctypes.c_uint32), ("biSizeImage", ctypes.c_uint32),
+                        ("biXPelsPerMeter", ctypes.c_int32), ("biYPelsPerMeter", ctypes.c_int32),
+                        ("biClrUsed", ctypes.c_uint32), ("biClrImportant", ctypes.c_uint32)]
+
+        class PT(ctypes.Structure):
+            _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+        class SZ(ctypes.Structure):
+            _fields_ = [("cx", ctypes.c_long), ("cy", ctypes.c_long)]
+
+        class BF(ctypes.Structure):
+            _fields_ = [("BlendOp", ctypes.c_ubyte), ("BlendFlags", ctypes.c_ubyte),
+                        ("SourceConstantAlpha", ctypes.c_ubyte), ("AlphaFormat", ctypes.c_ubyte)]
+
+        screen = u32.GetDC(None)
+        mem = gdi.CreateCompatibleDC(screen)
+        bits = vp()
+        bih = BIH(40, w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
+        hbmp = gdi.CreateDIBSection(mem, ctypes.byref(bih), 0, ctypes.byref(bits), None, 0)
+        ok = False
+        if hbmp and bits:
+            ctypes.memmove(bits, data, len(data))
+            old = gdi.SelectObject(mem, hbmp)
+            ok = bool(u32.UpdateLayeredWindow(self.hwnd, screen, None, ctypes.byref(SZ(w, h)), mem,
+                                              ctypes.byref(PT(0, 0)), 0, ctypes.byref(BF(0, 0, 255, 1)), 2))
+            gdi.SelectObject(mem, old)
+            gdi.DeleteObject(hbmp)
+        gdi.DeleteDC(mem)
+        u32.ReleaseDC(None, screen)
+        return ok
+
+
 class TaskbarWidget:
     """Kompakte Live-Anzeige, die in der Taskleiste links neben der Uhr sitzt.
     Linksklick: Detailfenster ein/aus · Ziehen: verschieben · Rechtsklick: Menü."""
@@ -994,10 +1089,19 @@ class TaskbarWidget:
         self.top.overrideredirect(True)
         self.top.attributes("-topmost", True)
         self.top.configure(bg=self.KEY)
-        try:
-            self.top.attributes("-transparentcolor", self.KEY)
-        except tk.TclError:
-            pass
+        # Glas-Stil: echt transparentes Fenster (nur Windows + Pillow). Sonst Farbschlüssel-Transparenz.
+        self.layered = None
+        if self.glass and HAS_PIL:
+            try:
+                self.top.update_idletasks()
+                self.layered = LayeredWindow(self.top)
+            except Exception:
+                self.layered = None
+        if not self.layered:
+            try:
+                self.top.attributes("-transparentcolor", self.KEY)
+            except tk.TclError:
+                pass
 
         tb, _ = taskbar_geometry() if IS_WIN else (None, None)
         tb_h = (tb[3] - tb[1]) if tb else s(48)
@@ -1020,6 +1124,8 @@ class TaskbarWidget:
         self._bgimg, self._grab_pos = None, None
 
         self.items = {}
+        self.layout = []
+        self.state = {"ghz": "", "down": "↓ –", "up": "↑ –"}
         self.ram_range = (-1, -1)
         self.ghz = None
         y1, y2 = self.H * 0.32, self.H * 0.70
@@ -1029,6 +1135,9 @@ class TaskbarWidget:
             if i and not self.glass:
                 self.cv.create_line(x, s(8), x, self.H - s(8), fill=self.c_sep)
             lab_id = self.cv.create_text(x0, y1, text=lab, anchor="w", fill=LABEL, font=(FONT, -s(11), "bold"))
+            self.layout.append({"k": k, "lab": lab, "x0": x0, "x1": x1, "y1": y1, "y2": y2,
+                                "bx1": x0 + (x1 - x0) * (0.40 if k == "cpu" else 0.45)})
+            self.state[k] = {"main": "–", "pct": 0.0, "sub": "", "col": None}
             if k == "net":
                 down = self.cv.create_text(x1, y1, text="↓ –", anchor="e", fill=ICE, font=(FONT, -s(11), "bold"))
                 up = self.cv.create_text(x1, y2, text="↑ –", anchor="e", fill=blend(ICE, self.c_bg, 0.7),
@@ -1053,10 +1162,10 @@ class TaskbarWidget:
             x += s(w)
 
         self.drag = None
-        self.cv.bind("<ButtonPress-1>", self.on_press)
-        self.cv.bind("<B1-Motion>", self.on_drag)
-        self.cv.bind("<ButtonRelease-1>", self.on_release)
-        self.cv.bind("<Button-3>", self.on_menu)
+        self.top.bind("<ButtonPress-1>", self.on_press)
+        self.top.bind("<B1-Motion>", self.on_drag)
+        self.top.bind("<ButtonRelease-1>", self.on_release)
+        self.top.bind("<Button-3>", self.on_menu)
         self.menu = tk.Menu(self.top, tearoff=0, bg=CARD, fg=TEXT, activebackground=TRACK,
                             activeforeground=TEXT, bd=0)
         self.menu.add_command(label=f"{APP_NAME} {APP_BY}  v{VERSION}", state="disabled")
@@ -1101,11 +1210,61 @@ class TaskbarWidget:
         self.cfg["overlay"] = bool(self.overlay_var.get())
         save_cfg(self.cfg)
 
+    def render(self):
+        """Glas-Stil: Anzeige als transparentes Bild zeichnen – nur Schrift und Balken sichtbar."""
+        s, W, H = self.s, self.W, self.H
+        img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        alpha = GLASS_TINTS.get(self.cfg.get("bar_tint", "Klar")) or 0
+        if self.overlay:
+            bg = (13, 15, 20, 210)                 # im Spiel: lesbare dunkle Fläche
+        elif alpha:
+            bg = (11, 13, 18, alpha)               # leichte Tönung
+        else:
+            bg = (0, 0, 0, 1)                      # unsichtbar, aber klickbar
+        d.rounded_rectangle((0, 0, W - 1, H - 1), radius=s(8), fill=bg)
+        f_lab, f_main = pil_font(s(11), True), pil_font(s(12), True)
+        f_sub, f_ghz = pil_font(s(11)), pil_font(s(10))
+        txt_muted = _rgba(self.c_muted)
+        bh = s(4)
+        for c in self.layout:
+            k, x0, x1, y1, y2, bx1 = c["k"], c["x0"], c["x1"], c["y1"], c["y2"], c["bx1"]
+            d.text((x0, y1), c["lab"], font=f_lab, fill=_rgba(LABEL), anchor="lm")
+            if k == "net":
+                d.text((x1, y1), self.state["down"], font=f_lab, fill=_rgba(ICE), anchor="rm")
+                d.text((x1, y2), self.state["up"], font=f_sub, fill=_rgba(blend(ICE, "#1a1d24", 0.75)), anchor="rm")
+                continue
+            st = self.state[k]
+            if k == "cpu" and self.state["ghz"]:
+                gx = x0 + d.textlength(c["lab"], font=f_lab) + s(5)
+                d.text((gx, y1), self.state["ghz"], font=f_ghz, fill=txt_muted, anchor="lm")
+            d.text((x1, y1), st["main"], font=f_main, fill=_rgba(ICE), anchor="rm")
+            d.rectangle((x0, y2 - bh / 2, bx1, y2 + bh / 2), fill=_rgba(self.c_track))
+            p = max(0.0, min(100.0, st["pct"]))
+            if p > 0:
+                d.rectangle((x0, y2 - bh / 2, x0 + (bx1 - x0) * p / 100, y2 + bh / 2), fill=_rgba(ICE))
+            col = st["col"] if st["col"] not in (None, MUTED) else self.c_muted
+            d.text((x1, y2), st["sub"] or "", font=f_sub, fill=_rgba(col), anchor="rm")
+        try:
+            if not self.layered.show(img):
+                raise RuntimeError("UpdateLayeredWindow fehlgeschlagen")
+        except Exception:
+            # Ausweichweg: klassische Anzeige mit Farbschlüssel
+            self.layered = None
+            try:
+                self.top.attributes("-transparentcolor", self.KEY)
+            except tk.TclError:
+                pass
+            self.update_glass_bg(force=True)
+
     def update_glass_bg(self, force=False):
         """Glas-Stil: Hintergrund = Bildschirmfoto der Taskleiste genau an dieser Stelle
         (gleiche Farbe, gleicher Verlauf). Bleibt überall klickbar, Schrift bleibt scharf.
         Ohne Pillow/ImageGrab: einfarbig in der gemessenen Taskleistenfarbe."""
         if not self.glass:
+            return
+        if self.layered:
+            self.render()
             return
         alpha = GLASS_TINTS.get(self.cfg.get("bar_tint", "Klar")) or 0
         if self.overlay:  # im Spiel-Overlay: dunkle Fläche
@@ -1257,6 +1416,17 @@ class TaskbarWidget:
 
     def update(self, vals):
         """vals: {key: (haupttext, balken-prozent, untertext, untertext-farbe)}"""
+        net = vals.get("net")
+        if net is not None:
+            self.state["down"] = f"↓ {fmt_rate(net.get('down'))}"
+            self.state["up"] = f"↑ {fmt_rate(net.get('up'))}"
+        if vals.get("ghz") is not None:
+            self.state["ghz"] = vals["ghz"]
+        for k, v in vals.items():
+            if k in self.state and isinstance(v, tuple):
+                self.state[k] = {"main": v[0], "pct": v[1] or 0.0, "sub": v[2], "col": v[3]}
+        if self.layered:
+            self.render()
         net = vals.pop("net", None)
         if net is not None and "net" in self.items:
             self.cv.itemconfigure(self.items["net"][0], text=f"↓ {fmt_rate(net.get('down'))}")

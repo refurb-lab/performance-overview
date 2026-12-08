@@ -1,5 +1,5 @@
-Glas-Design: Kein sichtbarer Kasten mehr – nur noch die Werte auf der Taskleiste.
+Glas-Design neu: 100 % transparent – nur noch Zahlen und Balken auf der Taskleiste.
 
-- Abbild der Taskleiste wird jetzt ohne die Anzeige selbst aufgenommen (kein Blinken mehr)
-- Selbstprüfung: passt das Abbild nicht zur Taskleiste daneben, wird neu aufgenommen
-- Trennstriche im Glas-Stil entfernt
+- Echt durchsichtiges Fenster (Transparenz pro Pixel), kein Kasten und kein Abbild mehr
+- Überall klickbar (Rechtsklick, Ziehen, Klick auf RAM)
+- Tönung Hell/Mittel/Dunkel als echte halbtransparente Fläche
