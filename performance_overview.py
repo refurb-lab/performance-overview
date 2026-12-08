@@ -1984,6 +1984,21 @@ def run_powershell(script, timeout=120):
                           timeout=timeout, creationflags=CREATE_NO_WINDOW)
 
 
+def clean_env():
+    """Umgebung für einen Neustart ohne PyInstaller-Variablen der laufenden Instanz.
+    Sonst hält sich die neue .exe für einen Unterprozess der alten und bricht ab
+    ("Security validation failure: invalid originating onefile parent process")."""
+    env = {k: v for k, v in os.environ.items()
+           if not k.upper().startswith("_PYI") and k.upper() not in ("_MEIPASS2", "_MEIPASS")}
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    # PATH-Einträge, die auf den temporären Entpack-Ordner zeigen, entfernen
+    mei = getattr(sys, "_MEIPASS", None)
+    if mei and "PATH" in env:
+        env["PATH"] = os.pathsep.join(p for p in env["PATH"].split(os.pathsep)
+                                      if not os.path.normcase(p).startswith(os.path.normcase(mei)))
+    return env
+
+
 def launch_command():
     """(Programm, Argumente) für Autostart/Neustart – .exe oder Python-Skript."""
     if getattr(sys, "frozen", False):
@@ -2482,8 +2497,8 @@ class App:
             prog, extra = launch_command()
             args = [prog] + ([os.path.abspath(__file__)] if extra else [])
         try:
-            subprocess.Popen(args, cwd=os.path.dirname(args[0]) if exe else APP_DIR,
-                             creationflags=0x00000008 if IS_WIN else 0)  # DETACHED_PROCESS
+            subprocess.Popen(args, cwd=os.path.dirname(args[0]) if exe else APP_DIR, env=clean_env(),
+                             close_fds=True, creationflags=0x00000008 if IS_WIN else 0)  # DETACHED_PROCESS
         except Exception:
             pass
         self.quit()

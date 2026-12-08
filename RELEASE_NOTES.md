@@ -1,5 +1,4 @@
-Neu: Glas-Design für die Taskleisten-Anzeige (Milchglas-Effekt, einstellbar).
+Korrektur: Neustart nach Update oder „Speichern & neu starten“ funktioniert wieder.
 
-- Einstellungen → Taskleiste → Stil „Glas“ mit Tönung Hell, Mittel oder Dunkel
-- Echter Windows-Milchglas-Effekt (Acrylic) mit runden Ecken und feiner Lichtkante
-- Helle Schrift auf Glas, unabhängig vom Farbschema
+- Behebt die Meldungen „Security validation failure … onefile parent process“ und „Failed to remove temporary directory“
+- Enthält das Glas-Design aus Version 1.1.0
