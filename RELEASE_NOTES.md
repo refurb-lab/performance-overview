@@ -1,5 +1,5 @@
-Glas-Design neu: 100 % transparent – nur noch Zahlen und Balken auf der Taskleiste.
+Korrektur: Anzeige folgt der automatisch ausgeblendeten Taskleiste sofort.
 
-- Echt durchsichtiges Fenster (Transparenz pro Pixel), kein Kasten und kein Abbild mehr
-- Überall klickbar (Rechtsklick, Ziehen, Klick auf RAM)
-- Tönung Hell/Mittel/Dunkel als echte halbtransparente Fläche
+- Taskleiste blendet sich aus → Anzeige verschwindet sofort mit (kein Hängenbleiben)
+- Taskleiste erscheint → Anzeige ist sofort wieder da, an der richtigen Stelle
+- Bleibt zuverlässig vor der Taskleiste

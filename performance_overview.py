@@ -1180,6 +1180,7 @@ class TaskbarWidget:
         self.menu.add_checkbutton(label="In Spielen als Overlay anzeigen (oben links)",
                                   variable=self.overlay_var, command=self.toggle_overlay)
         self.overlay = False
+        self.tb_rect, self.tb_hidden, self.fullscreen = None, False, False
         self.menu.add_separator()
         self.menu.add_command(label="Beenden", command=app.quit)
 
@@ -1187,6 +1188,7 @@ class TaskbarWidget:
         if self.glass:
             self.top.after(800, lambda: self.update_glass_bg(force=True))
         self.top.after(500, self.keep_on_top)
+        self.top.after(100, self.watch_taskbar)
 
     def s(self, v):
         return max(1, int(round(self.app.scale * self.k * v)))
@@ -1379,6 +1381,45 @@ class TaskbarWidget:
     def on_menu(self, e):
         self.menu.tk_popup(e.x_root, e.y_root)
 
+    def set_visible(self, show):
+        try:
+            if not show:
+                if self.top.state() != "withdrawn":
+                    self.top.withdraw()
+            else:
+                if self.top.state() == "withdrawn":
+                    self.top.deiconify()
+                    if self.layered:
+                        self.render()
+                self.top.lift()
+        except tk.TclError:
+            pass
+
+    def watch_taskbar(self):
+        """Folgt der Taskleiste ohne Verzögerung (alle 100 ms): beim automatischen Ausblenden
+        verschwindet die Anzeige sofort mit, beim Einblenden erscheint sie sofort an der richtigen Stelle."""
+        try:
+            if IS_WIN and not self.overlay and not self.drag and not getattr(self, "fullscreen", False):
+                tb, _ = taskbar_geometry()
+                if tb and tb != self.tb_rect:
+                    self.tb_rect = tb
+                    sh = ctypes.windll.user32.GetSystemMetrics(1)
+                    visible = min(tb[3], sh) - max(tb[1], 0)      # sichtbare Höhe der Taskleiste
+                    self.tb_hidden = visible < self.H * 0.9
+                    if self.tb_hidden:
+                        self.set_visible(False)
+                    else:
+                        self.place()
+                        self.set_visible(True)
+                elif not self.tb_hidden:
+                    self.top.lift()   # Taskleiste schiebt sich gern darüber -> sofort wieder nach vorne
+        except Exception:
+            pass
+        try:
+            self.top.after(100, self.watch_taskbar)
+        except tk.TclError:
+            pass
+
     def keep_on_top(self):
         """Bleibt über der Taskleiste. Bei Vollbild-Spielen: als Overlay oben links
         (wenn FPS fürs Spiel vorhanden und Option aktiv), sonst ausblenden."""
@@ -1398,14 +1439,12 @@ class TaskbarWidget:
                 self.overlay = False
                 self.place()
                 self.top.after(300, lambda: self.update_glass_bg(force=True))
-            if not show:
-                if self.top.state() != "withdrawn":
-                    self.top.withdraw()
-            else:
-                if self.top.state() == "withdrawn":
-                    self.top.deiconify()
+            elif self.tb_hidden:
+                show = False  # Taskleiste automatisch ausgeblendet -> Anzeige auch
+            self.fullscreen = fs
+            self.set_visible(show)
+            if show:
                 self.top.attributes("-topmost", True)
-                self.top.lift()
             self._n = getattr(self, "_n", 0) + 1
             if self._n % 10 == 0 and not self.drag and not self.overlay:  # alle 5 s Position prüfen
                 self.place()
