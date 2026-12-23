@@ -1,5 +1,5 @@
-Korrektur: Anzeige folgt der automatisch ausgeblendeten Taskleiste sofort.
+Flüssiger beim Zocken: Anzeige hängt nicht mehr für ein paar Sekunden.
 
-- Taskleiste blendet sich aus → Anzeige verschwindet sofort mit (kein Hängenbleiben)
-- Taskleiste erscheint → Anzeige ist sofort wieder da, an der richtigen Stelle
-- Bleibt zuverlässig vor der Taskleiste
+- NVIDIA-Werte direkt aus dem Treiber statt über nvidia-smi (viel schneller)
+- Langsame Quellen (LibreHardwareMonitor, GPU, WLAN) laufen getrennt – eine hängende Quelle bremst die anderen nicht mehr
+- Leicht erhöhte Priorität, damit die Anzeige neben Spielen aktuell bleibt

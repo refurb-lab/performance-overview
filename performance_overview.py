@@ -619,6 +619,83 @@ def already_running():
     return k32.GetLastError() in (183, 5)  # existiert schon / gehört laufender Admin-Instanz
 
 
+class NVML:
+    """NVIDIA-Werte direkt aus dem Treiber (nvml.dll) – viel schneller als nvidia-smi zu starten."""
+
+    def __init__(self):
+        self.ok, self.lib, self.h = False, None, None
+        if not IS_WIN:
+            return
+        for p in (os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "nvml.dll"),
+                  os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"),
+                               "NVIDIA Corporation", "NVSMI", "nvml.dll")):
+            if os.path.exists(p):
+                try:
+                    self.lib = ctypes.CDLL(p)
+                    break
+                except OSError:
+                    continue
+        if not self.lib:
+            return
+        try:
+            if self.lib.nvmlInit_v2() != 0:
+                return
+            h = ctypes.c_void_p()
+            if self.lib.nvmlDeviceGetHandleByIndex_v2(0, ctypes.byref(h)) != 0:
+                return
+            buf = ctypes.create_string_buffer(96)
+            self.lib.nvmlDeviceGetName(h, buf, 96)
+            self.h, self.name, self.ok = h, buf.value.decode(errors="replace"), True
+        except Exception:
+            self.ok = False
+
+    def read(self):
+        if not self.ok:
+            return None
+
+        class UTIL(ctypes.Structure):
+            _fields_ = [("gpu", ctypes.c_uint), ("memory", ctypes.c_uint)]
+
+        class MEM(ctypes.Structure):
+            _fields_ = [("total", ctypes.c_ulonglong), ("free", ctypes.c_ulonglong), ("used", ctypes.c_ulonglong)]
+
+        lib, h = self.lib, self.h
+        u, t, m, pw, clk = UTIL(), ctypes.c_uint(), MEM(), ctypes.c_uint(), ctypes.c_uint()
+        if lib.nvmlDeviceGetUtilizationRates(h, ctypes.byref(u)) != 0:
+            return None
+        ok_t = lib.nvmlDeviceGetTemperature(h, 0, ctypes.byref(t)) == 0        # 0 = GPU-Kern
+        ok_m = lib.nvmlDeviceGetMemoryInfo(h, ctypes.byref(m)) == 0
+        ok_p = lib.nvmlDeviceGetPowerUsage(h, ctypes.byref(pw)) == 0            # Milliwatt
+        ok_c = lib.nvmlDeviceGetClockInfo(h, 0, ctypes.byref(clk)) == 0         # 0 = Grafiktakt
+        return {"name": self.name, "load": float(u.gpu), "temp": float(t.value) if ok_t else None,
+                "mem_used": m.used / 1048576 if ok_m else None, "mem_total": m.total / 1048576 if ok_m else None,
+                "clock": float(clk.value) if ok_c else None, "power": pw.value / 1000 if ok_p else None}
+
+
+class Poller(threading.Thread):
+    """Fragt eine (evtl. langsame) Quelle in einem eigenen Thread ab und merkt sich den letzten Wert.
+    So bremst eine hängende Quelle die anderen Werte nicht aus."""
+
+    def __init__(self, fn, interval):
+        super().__init__(daemon=True)
+        self.fn, self.interval, self.value, self.stamp = fn, interval, None, 0.0
+        self.start()
+
+    def run(self):
+        while True:
+            t0 = time.time()
+            try:
+                self.value, self.stamp = self.fn(), time.time()
+            except Exception:
+                pass
+            time.sleep(max(0.05, self.interval - (time.time() - t0)))
+
+    def get(self, max_age=None):
+        if max_age is not None and time.time() - self.stamp > max_age:
+            return None
+        return self.value
+
+
 class Collector(threading.Thread):
     def __init__(self):
         super().__init__(daemon=True)
@@ -638,6 +715,11 @@ class Collector(threading.Thread):
         except Exception:
             pass
         self.lhm, self.lhm_error = open_lhm()
+        # langsame Quellen in eigenen Threads
+        self.nvml = NVML()
+        self.p_lhm = Poller(lambda: self.lhm.read() if self.lhm else {}, INTERVAL)
+        self.p_gpu = Poller(lambda: self.nvml.read() if self.nvml.ok else self.nv.read(), INTERVAL)
+        self.p_wifi = Poller(self._wifi_query, 10.0)
         misses, launched = 0, False
         while True:
             # LibreHardwareMonitor läuft nicht? -> einmal automatisch starten
@@ -656,12 +738,10 @@ class Collector(threading.Thread):
             time.sleep(max(0.1, INTERVAL - (time.time() - t0)))
 
     def sample(self):
-        lh = {}
-        if self.lhm:
-            try:
-                lh = self.lhm.read()
-            except Exception as e:  # noqa: BLE001
-                self.lhm, self.lhm_error = None, f"LHM-Fehler: {e.__class__.__name__}"
+        if hasattr(self, "p_lhm"):
+            lh = self.p_lhm.get(max_age=10) or {}
+        else:
+            lh = self.lhm.read() if self.lhm else {}
         clock = lh.get("cpu_clock")
         if clock is None:
             try:
@@ -670,7 +750,7 @@ class Collector(threading.Thread):
             except Exception:
                 clock = None
         vm, sw = psutil.virtual_memory(), psutil.swap_memory()
-        gpu = self.nv.read() or lh.get("gpu")
+        gpu = (self.p_gpu.get(max_age=10) if hasattr(self, "p_gpu") else self.nv.read()) or lh.get("gpu")
         fps = self.rtss.read()
         net = self.net_rates()
         return {
@@ -706,8 +786,13 @@ class Collector(threading.Thread):
             dt = now - prev[0]
             out["down"] = max(0.0, (rx - prev[1]) / dt)
             out["up"] = max(0.0, (tx - prev[2]) / dt)
-        out.update(self.wifi_info())
+        p = getattr(self, "p_wifi", None)
+        out.update((p.get() if p else None) or {"ssid": None, "signal": None})
         return out
+
+    def _wifi_query(self):
+        self._wifi = None          # Cache umgehen: der Poller ruft nur alle 10 s auf
+        return self.wifi_info()
 
     def wifi_info(self):
         """WLAN-Name und Signalstärke (alle 10 s über 'netsh wlan show interfaces')."""
@@ -2644,6 +2729,14 @@ class App:
 
         self.cfg = load_cfg()
         apply_theme(self.cfg)
+        if IS_WIN:  # etwas mehr Rechenzeit, damit die Anzeige neben Spielen flüssig bleibt
+            try:
+                k32 = ctypes.windll.kernel32
+                k32.GetCurrentProcess.restype = ctypes.c_void_p
+                k32.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+                k32.SetPriorityClass(k32.GetCurrentProcess(), 0x8000)  # ABOVE_NORMAL_PRIORITY_CLASS
+            except Exception:
+                pass
         self.root = tk.Tk()
         self.scale = max(1.0, self.root.winfo_fpixels("1i") / 96.0)
         s = self.s
