@@ -1,5 +1,6 @@
-Flüssiger beim Zocken: Anzeige hängt nicht mehr für ein paar Sekunden.
+Neu: Fehlerbehebung direkt in der App – prüft alles und behebt Probleme per Klick.
 
-- NVIDIA-Werte direkt aus dem Treiber statt über nvidia-smi (viel schneller)
-- Langsame Quellen (LibreHardwareMonitor, GPU, WLAN) laufen getrennt – eine hängende Quelle bremst die anderen nicht mehr
-- Leicht erhöhte Priorität, damit die Anzeige neben Spielen aktuell bleibt
+- Knopf „Fehlerbehebung“ oben in der grossen Ansicht, im Rechtsklick-Menü oder Klick auf die gelbe Statuszeile
+- Prüft: LibreHardwareMonitor (installiert, läuft, Webserver, Adminrechte), Grafikkarte, RTSS, Autostart, Updates
+- „Alles beheben“: lädt/startet LibreHardwareMonitor, schaltet den Webserver ein, richtet Autostart ein
+- Beim Start wird der Webserver von LibreHardwareMonitor automatisch eingeschaltet

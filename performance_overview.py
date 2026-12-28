@@ -599,6 +599,12 @@ def start_helpers():
     if not IS_WIN:
         return
     if not process_running("LibreHardwareMonitor.exe"):
+        exe = find_lhm_exe()
+        if exe:
+            try:
+                lhm_enable_webserver(exe)   # Webserver sicher eingeschaltet, bevor es startet
+            except Exception:
+                pass
         launch_lhm()
     if not process_running("RTSS.exe"):
         exe = find_rtss_exe()
@@ -1259,6 +1265,7 @@ class TaskbarWidget:
         self.menu.add_command(label="RAM: Programme anzeigen", command=app.open_ram)
         self.menu.add_command(label="Einstellungen…", command=app.open_settings)
         self.menu.add_command(label="Einrichtung (Autostart, Verknüpfung)…", command=app.open_setup)
+        self.menu.add_command(label="Fehlerbehebung…", command=app.open_trouble)
         self.menu.add_command(label="Nach Updates suchen", command=lambda: app.check_updates(manual=True))
         self.menu.add_command(label="Position zurücksetzen", command=self.reset_pos)
         self.overlay_var = tk.BooleanVar(value=self.cfg.get("overlay", True))
@@ -2715,6 +2722,277 @@ class UpdateToast:
         self.app.toast = None
 
 
+# ───────────────────────── Fehlerbehebung ─────────────────────────
+def lhm_enable_webserver(exe):
+    """In der LibreHardwareMonitor-Konfiguration Webserver (Port 8085), Start minimiert und Tray einschalten."""
+    import xml.etree.ElementTree as ET
+    cfg = os.path.join(os.path.dirname(exe), "LibreHardwareMonitor.config")
+    want = {"runWebServerMenuItem": "true", "listenerPort": "8085", "startMinMenuItem": "true",
+            "minTrayMenuItem": "true", "minCloseMenuItem": "true"}
+    try:
+        tree = ET.parse(cfg)
+        root = tree.getroot()
+    except Exception:
+        root = ET.Element("configuration")
+        tree = ET.ElementTree(root)
+    app = root.find("appSettings")
+    if app is None:
+        app = ET.SubElement(root, "appSettings")
+    have = {e.get("key"): e for e in app.findall("add")}
+    for k, v in want.items():
+        if k in have:
+            have[k].set("value", v)
+        else:
+            ET.SubElement(app, "add", key=k, value=v)
+    tree.write(cfg, encoding="utf-8", xml_declaration=True)
+
+
+def kill_process(name):
+    n = 0
+    for p in psutil.process_iter(["name"]):
+        try:
+            if (p.info["name"] or "").lower() == name.lower():
+                p.terminate()
+                n += 1
+        except Exception:
+            pass
+    if n:
+        time.sleep(1.5)
+    return n
+
+
+def restart_lhm_with_webserver():
+    """LibreHardwareMonitor beenden, Webserver in der Konfiguration einschalten, als Admin neu starten."""
+    exe = find_lhm_exe()
+    if not exe:
+        raise RuntimeError("LibreHardwareMonitor nicht gefunden")
+    kill_process("LibreHardwareMonitor.exe")      # vor dem Schreiben beenden, sonst überschreibt es die Datei
+    lhm_enable_webserver(exe)
+    if not launch_lhm():
+        raise RuntimeError("Start abgelehnt (Admin-Abfrage?)")
+
+
+def wait_for(cond, timeout=15):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        try:
+            if cond():
+                return True
+        except Exception:
+            pass
+        time.sleep(0.5)
+    return False
+
+
+def run_diagnosis(app):
+    """Alle Prüfungen. Liefert Liste von dicts: key, title, ok (True/False/None=Hinweis), detail, fix (Text oder None)."""
+    col = app.col
+    out = []
+    exe = find_lhm_exe()
+    out.append({"key": "lhm_inst", "title": "LibreHardwareMonitor installiert", "ok": bool(exe),
+                "detail": exe or "nicht gefunden – nötig für CPU- und RAM-Temperatur",
+                "fix": None if exe else "Herunterladen"})
+    running = process_running("LibreHardwareMonitor.exe")
+    out.append({"key": "lhm_run", "title": "LibreHardwareMonitor läuft", "ok": running,
+                "detail": "läuft im Hintergrund" if running else "läuft nicht",
+                "fix": None if running or not exe else "Starten"})
+    r = LHMWebReader()
+    d = r.read()
+    out.append({"key": "lhm_web", "title": "Webserver von LibreHardwareMonitor", "ok": r.ok,
+                "detail": "erreichbar (Port 8085)" if r.ok else "nicht erreichbar – Webserver ist aus",
+                "fix": None if r.ok or not exe else "Einschalten & neu starten"})
+    temp = d.get("cpu_temp")
+    if r.ok:
+        out.append({"key": "lhm_temp", "title": "CPU-Temperatur wird gelesen", "ok": temp is not None,
+                    "detail": f"{temp:.0f} °C" if temp is not None else "keine Werte – braucht Administratorrechte",
+                    "fix": None if temp is not None else "Als Admin neu starten"})
+    gpu_ok = bool(getattr(col, "nvml", None) and col.nvml.ok) or bool(col.nv.exe) or bool(d.get("gpu"))
+    out.append({"key": "gpu", "title": "Grafikkarte", "ok": gpu_ok if gpu_ok else None,
+                "detail": "NVIDIA-Treiber direkt" if getattr(col, "nvml", None) and col.nvml.ok else
+                ("über LibreHardwareMonitor / nvidia-smi" if gpu_ok else "keine Werte (AMD/Intel: über LibreHardwareMonitor)"),
+                "fix": None})
+    rtss_exe, rtss_run = find_rtss_exe(), process_running("RTSS.exe")
+    out.append({"key": "rtss", "title": "RTSS (für FPS, optional)", "ok": rtss_run if rtss_exe else None,
+                "detail": "läuft" if rtss_run else ("installiert, läuft nicht" if rtss_exe else "nicht installiert"),
+                "fix": None if rtss_run else ("Starten" if rtss_exe else "Download-Seite")})
+    auto = autostart_active()
+    out.append({"key": "auto", "title": "Autostart mit Windows", "ok": auto,
+                "detail": "eingerichtet" if auto else "nicht eingerichtet", "fix": None if auto else "Einrichten"})
+    upd = check_update()
+    out.append({"key": "upd", "title": "Programmversion", "ok": not upd,
+                "detail": f"Version {VERSION} ist aktuell" if not upd else f"Version {upd['version']} verfügbar",
+                "fix": "Aktualisieren" if upd else None, "info": upd})
+    return out
+
+
+def run_fix(app, item):
+    k = item["key"]
+    if k == "lhm_inst":
+        download_lhm()
+        lhm_enable_webserver(find_lhm_exe())
+        launch_lhm()
+        r = LHMWebReader()
+        wait_for(lambda: (r.read(), r.ok)[1], 20)
+    elif k == "lhm_run":
+        exe = find_lhm_exe()
+        lhm_enable_webserver(exe)
+        if not launch_lhm():
+            raise RuntimeError("Start abgelehnt")
+        wait_for(lambda: process_running("LibreHardwareMonitor.exe"), 15)
+    elif k in ("lhm_web", "lhm_temp"):
+        restart_lhm_with_webserver()
+        r = LHMWebReader()
+        wait_for(lambda: (r.read(), r.ok)[1], 20)
+    elif k == "rtss":
+        exe = find_rtss_exe()
+        if exe:
+            ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, None, os.path.dirname(exe), 7)
+            wait_for(lambda: process_running("RTSS.exe"), 10)
+        else:
+            import webbrowser
+            webbrowser.open("https://www.guru3d.com/download/rtss-rivatuner-statistics-server-download/")
+    elif k == "auto":
+        exe, args = launch_command()
+        setup_autostart(exe, args, os.path.dirname(exe) if not args else APP_DIR)
+
+
+class TroubleshootWindow:
+    """Fehlerbehebung: prüft alles Wichtige und behebt Probleme per Klick."""
+
+    def __init__(self, app):
+        self.app, s = app, app.s
+        self.win = tk.Toplevel(app.root)
+        self.win.title(f"Fehlerbehebung – {APP_NAME}")
+        self.win.configure(bg=BG)
+        self.win.resizable(False, False)
+        try:
+            self.win.iconphoto(False, app._icon)
+        except Exception:
+            pass
+        apply_dark_titlebar(self.win)
+        self.win.protocol("WM_DELETE_WINDOW", self.close)
+        head = tk.Frame(self.win, bg=BG, padx=s(22), pady=s(16))
+        head.pack(fill="x")
+        tk.Label(head, text="Fehlerbehebung", bg=BG, fg=LABEL, font=(FONT, -s(18), "bold")).pack(anchor="w")
+        self.sub = tk.Label(head, text="Prüfe System …", bg=BG, fg=MUTED, font=(FONT, -s(11)))
+        self.sub.pack(anchor="w")
+        self.body = tk.Frame(self.win, bg=BG, padx=s(22))
+        self.body.pack(fill="both")
+        btns = tk.Frame(self.win, bg=BG, padx=s(22), pady=s(14))
+        btns.pack(fill="x")
+        self.b_all = tk.Button(btns, text="Alles beheben", command=self.fix_all, bg=LABEL, fg="#111111",
+                               font=(FONT, -s(12), "bold"), relief="flat", bd=0, padx=s(16), pady=s(7),
+                               cursor="hand2", state="disabled")
+        self.b_all.pack(side="right")
+        tk.Button(btns, text="Erneut prüfen", command=self.check, bg=CARD, fg=TEXT, font=(FONT, -s(12), "bold"),
+                  relief="flat", bd=0, padx=s(14), pady=s(7), cursor="hand2").pack(side="right", padx=s(8))
+        tk.Button(btns, text="Schliessen", command=self.close, bg=CARD, fg=MUTED, font=(FONT, -s(11)),
+                  relief="flat", bd=0, padx=s(10), pady=s(7), cursor="hand2").pack(side="left")
+        self.items, self.busy, self.result, self.msg = [], False, None, None
+        self.check()
+        self.win.update_idletasks()
+        w = max(self.win.winfo_reqwidth(), s(560))
+        self.win.geometry(f"{w}x{self.win.winfo_reqheight()}+{(self.win.winfo_screenwidth() - w) // 2}+"
+                          f"{max(0, (self.win.winfo_screenheight() - s(520)) // 3)}")
+
+    def run_bg(self, fn, done_msg=None):
+        if self.busy:
+            return
+        self.busy = True
+
+        def work():
+            try:
+                fn()
+                self.msg = done_msg
+            except Exception as e:  # noqa: BLE001
+                self.msg = f"Fehler: {e}"
+            try:
+                self.result = run_diagnosis(self.app)
+            except Exception as e:  # noqa: BLE001
+                self.msg = f"Prüfung fehlgeschlagen: {e}"
+                self.result = []
+            self.busy = False
+        threading.Thread(target=work, daemon=True).start()
+        self.poll()
+
+    def check(self):
+        self.sub.configure(text="Prüfe System …", fg=MUTED)
+        self.run_bg(lambda: None)
+
+    def fix(self, item):
+        if item["key"] == "upd":
+            info = item.get("info")
+            if info and not getattr(self.app, "toast", None):
+                self.app.toast = UpdateToast(self.app, info)
+            return
+        self.sub.configure(text=f"Behebe: {item['title']} … (evtl. Admin-Abfrage bestätigen)", fg=ICE)
+        self.run_bg(lambda: run_fix(self.app, item), f"Erledigt: {item['title']}")
+
+    def fix_all(self):
+        todo = [i for i in (self.items or []) if i.get("fix") and i["ok"] is False and i["key"] not in ("rtss", "upd")]
+        if not todo:
+            return
+        self.sub.configure(text="Behebe alle Probleme … (evtl. Admin-Abfrage bestätigen)", fg=ICE)
+
+        def all_fixes():
+            done = set()
+            for it in todo:
+                # LHM-Probleme hängen zusammen: ein Neustart behebt Lauf, Webserver und Temperatur
+                grp = "lhm" if it["key"].startswith("lhm") and it["key"] != "lhm_inst" else it["key"]
+                if grp in done:
+                    continue
+                run_fix(self.app, it)
+                done.add(grp)
+        self.run_bg(all_fixes, "Fertig – alles geprüft")
+
+    def poll(self):
+        if self.busy:
+            self.win.after(250, self.poll)
+            return
+        self.render(self.result or [])
+
+    def render(self, items):
+        s = self.app.s
+        self.items = items
+        for w in self.body.winfo_children():
+            w.destroy()
+        problems = 0
+        for it in items:
+            row = tk.Frame(self.body, bg=CARD, padx=s(12), pady=s(8))
+            row.pack(fill="x", pady=s(3))
+            col = OK if it["ok"] else (MUTED if it["ok"] is None else WARN)
+            if it["ok"] is False:
+                problems += 1
+            tk.Label(row, text="●", bg=CARD, fg=col, font=(FONT, -s(14))).pack(side="left", padx=(0, s(10)))
+            txt = tk.Frame(row, bg=CARD)
+            txt.pack(side="left", fill="x", expand=True)
+            tk.Label(txt, text=it["title"], bg=CARD, fg=TEXT, font=(FONT, -s(12), "bold"), anchor="w").pack(anchor="w")
+            tk.Label(txt, text=it["detail"], bg=CARD, fg=MUTED, font=(FONT, -s(11)), anchor="w",
+                     wraplength=s(330), justify="left").pack(anchor="w")
+            if it.get("fix"):
+                tk.Button(row, text=it["fix"], command=lambda i=it: self.fix(i), bg=TRACK, fg=TEXT,
+                          activebackground=LABEL, font=(FONT, -s(11), "bold"), relief="flat", bd=0,
+                          padx=s(10), pady=s(4), cursor="hand2").pack(side="right")
+        summary = "Alles in Ordnung ✔" if not problems else f"{problems} Problem(e) gefunden"
+        if self.msg:
+            summary = f"{self.msg}  ·  {summary}"
+            self.msg = None
+        self.sub.configure(text=summary, fg=OK if not problems else WARN)
+        fixable = [i for i in items if i.get("fix") and i["ok"] is False and i["key"] not in ("rtss", "upd")]
+        self.b_all.configure(state="normal" if fixable else "disabled")
+        self.win.update_idletasks()
+        self.win.geometry(f"{max(self.win.winfo_reqwidth(), s(560))}x{self.win.winfo_reqheight()}")
+
+    def show(self):
+        self.win.deiconify()
+        self.win.lift()
+        self.win.focus_force()
+
+    def close(self):
+        self.win.destroy()
+        self.app.trouble_win = None
+
+
 class App:
     def __init__(self):
         if IS_WIN:
@@ -2769,7 +3047,7 @@ class App:
         bb = self.cv.bbox(tid)
         self.cv.create_text((bb[2] if bb else pad + s(200)) + s(10), s(33), text=f"{APP_BY}  ·  v{VERSION}",
                             anchor="w", fill=LABEL, font=(FONT, -s(12), "bold"))
-        self.status = self.cv.create_text(pad, s(56), text="Starte Sensoren…", anchor="w", fill=MUTED,
+        self.status = self.cv.create_text(pad, s(56), text="Starte Sensoren…", anchor="w", fill=MUTED, tags="stat",
                                           font=(FONT, -s(11)))
         self.topmost = False
         bx2, bw, by1, bh = W - pad, s(118), s(24), s(32)
@@ -2791,7 +3069,14 @@ class App:
         self.cv.itemconfigure("upd", state="hidden")
         self.cv.tag_bind("upd", "<Button-1>", lambda e: self.update_info and (
             getattr(self, "toast", None) or setattr(self, "toast", UpdateToast(self, self.update_info))))
-        for tg in ("pin", "set", "upd"):
+        self.cv.tag_bind("stat", "<Button-1>", lambda e: self.open_trouble())
+        dx2 = sx2 - s(128)  # Platz links vom Update-Knopf
+        round_rect(self.cv, dx2 - s(250), by1, dx2 - s(132), by1 + bh, s(16), fill=CARD, outline=CARD_BORDER,
+                   tags="diag")
+        self.cv.create_text(dx2 - s(191), by1 + bh / 2, text="🛠  Fehlerbehebung", fill=MUTED,
+                            font=(FONT, -s(11), "bold"), tags="diag")
+        self.cv.tag_bind("diag", "<Button-1>", lambda e: self.open_trouble())
+        for tg in ("pin", "set", "upd", "diag", "stat"):
             self.cv.tag_bind(tg, "<Enter>", lambda e: self.cv.config(cursor="hand2"))
             self.cv.tag_bind(tg, "<Leave>", lambda e: self.cv.config(cursor=""))
 
@@ -2866,6 +3151,12 @@ class App:
         if not self.update_info:
             self.check_updates()
         self.root.after(6 * 3600 * 1000, self._periodic_update)
+
+    def open_trouble(self):
+        if getattr(self, "trouble_win", None):
+            self.trouble_win.show()
+        else:
+            self.trouble_win = TroubleshootWindow(self)
 
     def open_setup(self, first_run=False):
         if getattr(self, "setup_win", None):
@@ -3067,7 +3358,8 @@ class App:
             sens, scol = "CPU-Temperatursensor nicht gefunden", WARN
         else:
             sens, scol = f"CPU-Temperatur nicht verfügbar ({col.lhm_error})", WARN
-        self.cv.itemconfigure(self.status, text=f"{self.host}  ·  Laufzeit {uptime}  ·  {sens}", fill=scol)
+        hint = "  ›  Klicken für Fehlerbehebung" if scol == WARN else ""
+        self.cv.itemconfigure(self.status, text=f"{self.host}  ·  Laufzeit {uptime}  ·  {sens}{hint}", fill=scol)
 
         # Taskleiste: Titel + Icon live
         gtxt = f"{g['load']:.0f}%" if self.has["gpu"] else "–"
